@@ -3,15 +3,13 @@ import Lookup from '@/data/Lookup';
 import { MessagesContext } from '@/context/MessagesContext';
 import { ArrowRight, Link, Sparkles, Send, Wand2, Loader2 } from 'lucide-react';
 import React, { useContext, useState } from 'react';
-import { useMutation } from 'convex/react';
-import { api } from '@/convex/_generated/api';
 import { useRouter } from 'next/navigation';
+import { createWorkspace } from '@/lib/workspaceStorage';
 
 function Hero() {
     const [userInput, setUserInput] = useState('');
     const [isEnhancing, setIsEnhancing] = useState(false);
-    const { messages, setMessages } = useContext(MessagesContext);
-    const CreateWorkspace = useMutation(api.workspace.CreateWorkspace);
+    const { messages, setMessages, selectedModel } = useContext(MessagesContext);
     const router = useRouter();
 
     const onGenerate = async (input) => {
@@ -20,15 +18,13 @@ function Hero() {
             content: input
         }
         setMessages(msg);
-        const workspaceID = await CreateWorkspace({
-            messages: [msg]
-        });
+        const workspaceID = createWorkspace([msg]);
         router.push('/workspace/' + workspaceID);
     }
 
     const enhancePrompt = async () => {
         if (!userInput) return;
-        
+
         setIsEnhancing(true);
         try {
             const response = await fetch('/api/enhance-prompt', {
@@ -36,7 +32,7 @@ function Hero() {
                 headers: {
                     'Content-Type': 'application/json',
                 },
-                body: JSON.stringify({ prompt: userInput }),
+                body: JSON.stringify({ prompt: userInput, model: selectedModel }),
             });
 
             const reader = response.body.getReader();

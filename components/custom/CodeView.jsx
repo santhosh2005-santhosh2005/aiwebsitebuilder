@@ -3,13 +3,11 @@ import React, { useContext, useState, useEffect, useCallback, memo } from 'react
 import dynamic from 'next/dynamic';
 import Lookup from '@/data/Lookup';
 import { MessagesContext } from '@/context/MessagesContext';
-import axios from 'axios';
 import Prompt from '@/data/Prompt';
-import { useConvex, useMutation } from 'convex/react';
 import { useParams } from 'next/navigation';
-import { api } from '@/convex/_generated/api';
 import { Loader2Icon, Download } from 'lucide-react';
 import JSZip from 'jszip';
+import { getWorkspace, updateWorkspaceFiles } from '@/lib/workspaceStorage';
 
 const SandpackProvider = dynamic(() => import("@codesandbox/sandpack-react").then(mod => mod.SandpackProvider), { ssr: false });
 const SandpackLayout = dynamic(() => import("@codesandbox/sandpack-react").then(mod => mod.SandpackLayout), { ssr: false });
@@ -21,9 +19,7 @@ function CodeView() {
     const { id } = useParams();
     const [activeTab, setActiveTab] = useState('code');
     const [files, setFiles] = useState(Lookup?.DEFAULT_FILE);
-    const { messages } = useContext(MessagesContext);
-    const UpdateFiles = useMutation(api.workspace.UpdateFiles);
-    const convex = useConvex();
+    const { messages, selectedModel } = useContext(MessagesContext);
     const [loading, setLoading] = useState(false);
 
     const preprocessFiles = useCallback((files) => {
@@ -42,30 +38,29 @@ function CodeView() {
         return processed;
     }, []);
 
-    const GetFiles = useCallback(async () => {
-        const result = await convex.query(api.workspace.GetWorkspace, {
-            workspaceId: id
-        });
-        const processedFiles = preprocessFiles(result?.fileData || {});
-        const mergedFiles = { ...Lookup.DEFAULT_FILE, ...processedFiles };
-        setFiles(mergedFiles);
-    }, [id, convex, preprocessFiles]);
-
+    // Load files from localStorage
     useEffect(() => {
-        id && GetFiles();
-    }, [id, GetFiles]);
+        if (id) {
+            const workspace = getWorkspace(id);
+            if (workspace?.fileData) {
+                const processedFiles = preprocessFiles(workspace.fileData);
+                const mergedFiles = { ...Lookup.DEFAULT_FILE, ...processedFiles };
+                setFiles(mergedFiles);
+            }
+        }
+    }, [id, preprocessFiles]);
 
     const GenerateAiCode = useCallback(async () => {
         setLoading(true);
         const PROMPT = JSON.stringify(messages) + " " + Prompt.CODE_GEN_PROMPT;
-        
+
         try {
             const response = await fetch('/api/gen-ai-code', {
                 method: 'POST',
                 headers: {
                     'Content-Type': 'application/json',
                 },
-                body: JSON.stringify({ prompt: PROMPT }),
+                body: JSON.stringify({ prompt: PROMPT, model: selectedModel }),
             });
 
             const reader = response.body.getReader();
@@ -98,17 +93,14 @@ function CodeView() {
                 const mergedFiles = { ...Lookup.DEFAULT_FILE, ...processedAiFiles };
                 setFiles(mergedFiles);
 
-                await UpdateFiles({
-                    workspaceId: id,
-                    files: finalData.files
-                });
+                updateWorkspaceFiles(id, finalData.files);
             }
         } catch (error) {
             console.error('Error generating AI code:', error);
         } finally {
             setLoading(false);
         }
-    }, [messages, id, UpdateFiles, preprocessFiles]);
+    }, [messages, id, preprocessFiles]);
 
     useEffect(() => {
         if (messages?.length > 0) {
@@ -118,15 +110,12 @@ function CodeView() {
             }
         }
     }, [messages, GenerateAiCode]);
-    
+
     const downloadFiles = useCallback(async () => {
         try {
-            // Create a new JSZip instance
             const zip = new JSZip();
-            
-            // Add each file to the zip
+
             Object.entries(files).forEach(([filename, content]) => {
-                // Handle the file content based on its structure
                 let fileContent;
                 if (typeof content === 'string') {
                     fileContent = content;
@@ -134,20 +123,16 @@ function CodeView() {
                     if (content.code) {
                         fileContent = content.code;
                     } else {
-                        // If it's an object without code property, stringify it
                         fileContent = JSON.stringify(content, null, 2);
                     }
                 }
 
-                // Only add the file if we have content
                 if (fileContent) {
-                    // Remove leading slash if present
                     const cleanFileName = filename.startsWith('/') ? filename.slice(1) : filename;
                     zip.file(cleanFileName, fileContent);
                 }
             });
 
-            // Add package.json with dependencies
             const packageJson = {
                 name: "generated-project",
                 version: "1.0.0",
@@ -161,10 +146,8 @@ function CodeView() {
             };
             zip.file("package.json", JSON.stringify(packageJson, null, 2));
 
-            // Generate the zip file
             const blob = await zip.generateAsync({ type: "blob" });
-            
-            // Create download link and trigger download
+
             const url = window.URL.createObjectURL(blob);
             const a = document.createElement('a');
             a.href = url;
@@ -194,7 +177,7 @@ function CodeView() {
                         ${activeTab == 'preview' && 'text-blue-500 bg-blue-500 bg-opacity-25 p-1 px-2 rounded-full'}`}>
                             Preview</h2>
                     </div>
-                    
+
                     {/* Download Button */}
                     <button
                         onClick={downloadFiles}
@@ -205,49 +188,49 @@ function CodeView() {
                     </button>
                 </div>
             </div>
-            <SandpackProvider 
-            files={files}
-            template="react" 
-            theme={'dark'}
-            customSetup={{
-                dependencies: {
-                    ...Lookup.DEPENDANCY
-                },
-                entry: '/index.js'
-            }}
-            options={{
-                externalResources: ['https://cdn.tailwindcss.com'],
-                bundlerTimeoutSecs: 120,
-                recompileMode: "immediate",
-                recompileDelay: 300
-            }}
+            <SandpackProvider
+                files={files}
+                template="react"
+                theme={'dark'}
+                customSetup={{
+                    dependencies: {
+                        ...Lookup.DEPENDANCY
+                    },
+                    entry: '/index.js'
+                }}
+                options={{
+                    externalResources: ['https://cdn.tailwindcss.com'],
+                    bundlerTimeoutSecs: 120,
+                    recompileMode: "immediate",
+                    recompileDelay: 300
+                }}
             >
                 <div className="relative">
                     <SandpackLayout>
-                        {activeTab=='code'?<>
+                        {activeTab == 'code' ? <>
                             <SandpackFileExplorer style={{ height: '80vh' }} />
-                            <SandpackCodeEditor 
-                            style={{ height: '80vh' }}
-                            showTabs
-                            showLineNumbers
-                            showInlineErrors
-                            wrapContent />
-                        </>:
-                        <>
-                            <SandpackPreview 
-                                style={{ height: '80vh' }} 
-                                showNavigator={true}
-                                showOpenInCodeSandbox={false}
-                                showRefreshButton={true}
-                            />
-                        </>}
+                            <SandpackCodeEditor
+                                style={{ height: '80vh' }}
+                                showTabs
+                                showLineNumbers
+                                showInlineErrors
+                                wrapContent />
+                        </> :
+                            <>
+                                <SandpackPreview
+                                    style={{ height: '80vh' }}
+                                    showNavigator={true}
+                                    showOpenInCodeSandbox={false}
+                                    showRefreshButton={true}
+                                />
+                            </>}
                     </SandpackLayout>
                 </div>
             </SandpackProvider>
 
-            {loading&&<div className='p-10 bg-gray-900 opacity-80 absolute top-0 
+            {loading && <div className='p-10 bg-gray-900 opacity-80 absolute top-0 
             rounded-lg w-full h-full flex items-center justify-center'>
-                <Loader2Icon className='animate-spin h-10 w-10 text-white'/>
+                <Loader2Icon className='animate-spin h-10 w-10 text-white' />
                 <h2 className='text-white'> Generating files...</h2>
             </div>}
         </div>

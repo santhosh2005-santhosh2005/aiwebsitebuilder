@@ -1,29 +1,24 @@
 "use client"
 import { MessagesContext } from '@/context/MessagesContext';
 import { ArrowRight, Link, Loader2Icon, Send } from 'lucide-react';
-import { api } from '@/convex/_generated/api';
-import { useConvex } from 'convex/react';
 import { useParams } from 'next/navigation';
 import { useContext, useEffect, useState, useCallback, memo } from 'react';
-import { useMutation } from 'convex/react';
 import Prompt from '@/data/Prompt';
-import axios from 'axios';
 import ReactMarkdown from 'react-markdown';
+import { getWorkspace, updateWorkspaceMessages } from '@/lib/workspaceStorage';
 
 const MessageItem = memo(({ msg, index }) => (
     <div
-        className={`p-4 rounded-lg ${
-            msg.role === 'user' 
-                ? 'bg-gray-800/50 border border-gray-700' 
-                : 'bg-gray-800/30 border border-gray-700'
-        }`}
+        className={`p-4 rounded-lg ${msg.role === 'user'
+            ? 'bg-gray-800/50 border border-gray-700'
+            : 'bg-gray-800/30 border border-gray-700'
+            }`}
     >
         <div className="flex items-start gap-3">
-            <div className={`p-2 rounded-lg ${
-                msg.role === 'user' 
-                    ? 'bg-blue-500/20 text-blue-400' 
-                    : 'bg-purple-500/20 text-purple-400'
-            }`}>
+            <div className={`p-2 rounded-lg ${msg.role === 'user'
+                ? 'bg-blue-500/20 text-blue-400'
+                : 'bg-purple-500/20 text-purple-400'
+                }`}>
                 {msg.role === 'user' ? 'You' : 'AI'}
             </div>
             <ReactMarkdown className="prose prose-invert flex-1 overflow-auto">
@@ -37,34 +32,31 @@ MessageItem.displayName = 'MessageItem';
 
 function ChatView() {
     const { id } = useParams();
-    const convex = useConvex();
-    const { messages, setMessages } = useContext(MessagesContext);
+    const { messages, setMessages, selectedModel } = useContext(MessagesContext);
     const [userInput, setUserInput] = useState('');
     const [loading, setLoading] = useState(false);
-    const UpdateMessages = useMutation(api.workspace.UpdateWorkspace);
 
-    const GetWorkSpaceData = useCallback(async () => {
-        const result = await convex.query(api.workspace.GetWorkspace, {
-            workspaceId: id
-        });
-        setMessages(result?.messages);
-    }, [id, convex, setMessages]);
-
+    // Load workspace from localStorage
     useEffect(() => {
-        id && GetWorkSpaceData();
-    }, [id, GetWorkSpaceData]);
+        if (id) {
+            const workspace = getWorkspace(id);
+            if (workspace?.messages) {
+                setMessages(workspace.messages);
+            }
+        }
+    }, [id, setMessages]);
 
     const GetAiResponse = useCallback(async () => {
         setLoading(true);
         const PROMPT = JSON.stringify(messages) + Prompt.CHAT_PROMPT;
-        
+
         try {
             const response = await fetch('/api/ai-chat', {
                 method: 'POST',
                 headers: {
                     'Content-Type': 'application/json',
                 },
-                body: JSON.stringify({ prompt: PROMPT }),
+                body: JSON.stringify({ prompt: PROMPT, model: selectedModel }),
             });
 
             const reader = response.body.getReader();
@@ -110,16 +102,13 @@ function ChatView() {
             }
 
             const finalMessages = [...messages, { role: 'ai', content: fullText }];
-            await UpdateMessages({
-                messages: finalMessages,
-                workspaceId: id
-            });
+            updateWorkspaceMessages(id, finalMessages);
         } catch (error) {
             console.error('Error getting AI response:', error);
         } finally {
             setLoading(false);
         }
-    }, [messages, id, UpdateMessages, setMessages]);
+    }, [messages, id, setMessages]);
 
     useEffect(() => {
         if (messages?.length > 0) {
@@ -146,7 +135,7 @@ function ChatView() {
                     {Array.isArray(messages) && messages?.map((msg, index) => (
                         <MessageItem key={index} msg={msg} index={index} />
                     ))}
-                    
+
                     {loading && (
                         <div className="p-4 rounded-lg bg-gray-800/30 border border-gray-700">
                             <div className="flex items-center gap-3 text-gray-400">
